@@ -672,5 +672,18 @@ describe("DAG validation and mini language", () => {
       { seed: "dag-12" }
     );
     expect((withTier.output as { tier: string }).tier).toBe("legendary");
+
+    // Verify full ?? fallback chain reaches "Unknown" when npc.title and input.defaultTitle are absent.
+    let sawUnknown = false;
+    for (let i = 0; i < 30; i++) {
+      const r = runGenerator(pack, "npc-out-of-order", {}, { seed: `fallback-${i}` })
+        .output as { heritage: string; title: string };
+      if (r.heritage === "Elf" || r.heritage === "Halfling") {
+        expect(r.title).toBe("Unknown");
+        sawUnknown = true;
+        break;
+      }
+    }
+    expect(sawUnknown).toBe(true);
   });
 });

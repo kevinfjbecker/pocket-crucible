@@ -283,12 +283,16 @@ function parseTemplate(source: string): TemplatePart[] | { error: string } {
   return parts;
 }
 
+interface EvalScope {
+  input: Record<string, JsonValue>;
+  nodes: Record<string, JsonValue>;
+}
+
 function validateTemplateValue(
   value: JsonValue,
   basePath: string,
   knownNodeIds: Set<string>,
-  errors: ValidationError[],
-  dependencies?: Set<string>
+  errors: ValidationError[]
 ): void {
   if (typeof value === "string") {
     const parsed = parseTemplate(value);
@@ -308,8 +312,6 @@ function validateTemplateValue(
             path: basePath,
             message: `Unknown upstream node reference "${root}"`
           });
-        } else if (dependencies) {
-          dependencies.add(root);
         }
       }
     }
@@ -318,14 +320,14 @@ function validateTemplateValue(
 
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
-      validateTemplateValue(value[i]!, `${basePath}[${i}]`, knownNodeIds, errors, dependencies);
+      validateTemplateValue(value[i]!, `${basePath}[${i}]`, knownNodeIds, errors);
     }
     return;
   }
 
   if (value !== null && typeof value === "object") {
     for (const [key, item] of Object.entries(value)) {
-      validateTemplateValue(item, `${basePath}.${key}`, knownNodeIds, errors, dependencies);
+      validateTemplateValue(item, `${basePath}.${key}`, knownNodeIds, errors);
     }
   }
 }
@@ -370,6 +372,7 @@ function topologicalSortNodes(
   }
 
   for (const node of nodes) {
+    if (depsById.has(node.id)) continue;
     const deps = new Set<string>();
     if (node.input !== undefined) {
       collectDependencies(node.input, deps);
@@ -414,7 +417,7 @@ function topologicalSortNodes(
 
 function resolvePath(
   segments: string[],
-  scope: { input: Record<string, JsonValue>; nodes: Record<string, JsonValue> }
+  scope: EvalScope
 ): JsonValue | undefined {
   const root = segments[0]!;
   let current: JsonValue | undefined =
@@ -452,7 +455,7 @@ function resolvePath(
 
 function evaluateExpr(
   terms: ExprTerm[],
-  scope: { input: Record<string, JsonValue>; nodes: Record<string, JsonValue> }
+  scope: EvalScope
 ): JsonValue {
   for (const term of terms) {
     const value =
@@ -464,9 +467,9 @@ function evaluateExpr(
   return null;
 }
 
-function resolveOutputTemplate(
+function resolveTemplate(
   template: JsonValue,
-  scope: { input: Record<string, JsonValue>; nodes: Record<string, JsonValue> }
+  scope: EvalScope
 ): JsonValue {
   if (typeof template === "string") {
     const parsed = parseTemplate(template);
@@ -492,13 +495,13 @@ function resolveOutputTemplate(
   }
 
   if (Array.isArray(template)) {
-    return template.map((item) => resolveOutputTemplate(item, scope));
+    return template.map((item) => resolveTemplate(item, scope));
   }
 
   if (template !== null && typeof template === "object") {
     const resolved: { [key: string]: JsonValue } = {};
     for (const [key, value] of Object.entries(template)) {
-      resolved[key] = resolveOutputTemplate(value, scope);
+      resolved[key] = resolveTemplate(value, scope);
     }
     return resolved;
   }
@@ -735,7 +738,7 @@ export function runGenerator(
 
   const seed = options.seed ?? generateSeed();
   const nextRandom = createPrng(seed);
-  const scope: { input: Record<string, JsonValue>; nodes: Record<string, JsonValue> } = {
+  const scope: EvalScope = {
     input,
     nodes: {}
   };
@@ -746,13 +749,13 @@ export function runGenerator(
       throw new Error(`Table "${node.table}" referenced by node "${node.id}" not found`);
     }
     if (node.input !== undefined) {
-      resolveOutputTemplate(node.input, scope);
+      resolveTemplate(node.input, scope);
     }
     scope.nodes[node.id] = rollTable(table, nextRandom);
   }
 
   return {
-    output: resolveOutputTemplate(generator.output, scope),
+    output: resolveTemplate(generator.output, scope),
     seed
   };
 }
