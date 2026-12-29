@@ -415,3 +415,262 @@ describe("Mash-up Tables", () => {
     }
   });
 });
+
+describe("DAG validation and mini language", () => {
+  it("rejects nodes referencing non-existent tables and duplicate node IDs", () => {
+    const pack: Pack = {
+      tables: [{ id: "existing", type: "d2", entries: ["a", "b"] }],
+      generators: [
+        {
+          id: "gen",
+          nodes: [
+            { id: "first", table: "missing-table" },
+            { id: "first", table: "existing" }
+          ],
+          output: "{first}"
+        }
+      ]
+    };
+
+    const result = validatePack(pack);
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.errors).toEqual(
+        expect.arrayContaining([
+          {
+            path: "generators[0].nodes[0].table",
+            message: expect.stringContaining("missing-table")
+          },
+          {
+            path: "generators[0].nodes[1].id",
+            message: expect.stringContaining("first")
+          }
+        ])
+      );
+    }
+  });
+
+  it("rejects invalid or unsupported mini-language syntax before rolling", () => {
+    const invalidPack: Pack = {
+      tables: [{ id: "t", type: "d2", entries: ["a", "b"] }],
+      generators: [
+        {
+          id: "bad-syntax",
+          nodes: [
+            {
+              id: "n",
+              table: "t",
+              input: {
+                unclosed: "{input.tier",
+                empty: "{}",
+                call: "{foo()}",
+                arith: "{input.a + input.b}",
+                danglingFallback: "{input.tier ??}"
+              }
+            }
+          ],
+          output: {
+            stray: "value}",
+            badFallback: "{n ?? \"unterminated}"
+          }
+        }
+      ]
+    };
+
+    const result = validatePack(invalidPack);
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      const paths = result.errors.map((e) => e.path);
+      expect(paths).toContain("generators[0].nodes[0].input.unclosed");
+      expect(paths).toContain("generators[0].nodes[0].input.empty");
+      expect(paths).toContain("generators[0].nodes[0].input.call");
+      expect(paths).toContain("generators[0].nodes[0].input.arith");
+      expect(paths).toContain("generators[0].nodes[0].input.danglingFallback");
+      expect(paths).toContain("generators[0].output.stray");
+      expect(paths).toContain("generators[0].output.badFallback");
+    }
+  });
+
+  it("rejects unknown upstream node references in node inputs and output templates", () => {
+    const pack: Pack = {
+      tables: [{ id: "t", type: "d2", entries: ["a", "b"] }],
+      generators: [
+        {
+          id: "gen",
+          nodes: [
+            {
+              id: "first",
+              table: "t",
+              input: { from: "{ghost.heritage}" }
+            }
+          ],
+          output: { title: "{phantom} {input.name ?? \"anon\"}" }
+        }
+      ]
+    };
+
+    const result = validatePack(pack);
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.errors).toEqual(
+        expect.arrayContaining([
+          {
+            path: "generators[0].nodes[0].input.from",
+            message: expect.stringContaining("ghost")
+          },
+          {
+            path: "generators[0].output.title",
+            message: expect.stringContaining("phantom")
+          }
+        ])
+      );
+    }
+  });
+
+  it("detects and rejects DAG cycles with a message naming the cycle", () => {
+    const cyclePack: Pack = {
+      tables: [{ id: "t", type: "d2", entries: ["a", "b"] }],
+      generators: [
+        {
+          id: "cyclic",
+          nodes: [
+            { id: "alpha", table: "t", input: { prev: "{beta}" } },
+            { id: "beta", table: "t", input: { prev: "{alpha}" } }
+          ],
+          output: "{alpha}"
+        }
+      ]
+    };
+
+    const result = validatePack(cyclePack);
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      const cycleError = result.errors.find((e) => /cycle/i.test(e.message));
+      expect(cycleError).toBeDefined();
+      expect(cycleError?.message).toContain("alpha");
+      expect(cycleError?.message).toContain("beta");
+    }
+
+    const selfCyclePack: Pack = {
+      tables: [{ id: "t", type: "d2", entries: ["a", "b"] }],
+      generators: [
+        {
+          id: "self",
+          nodes: [{ id: "loop", table: "t", input: { self: "{loop}" } }],
+          output: "{loop}"
+        }
+      ]
+    };
+
+    const selfResult = validatePack(selfCyclePack);
+    expect(selfResult.valid).toBe(false);
+    if (!selfResult.valid) {
+      const selfError = selfResult.errors.find((e) => /cycle/i.test(e.message));
+      expect(selfError).toBeDefined();
+      expect(selfError?.message).toContain("loop");
+    }
+  });
+
+  it("executes nodes in topological order and resolves paths, interpolation, and ?? fallbacks", () => {
+    const pack: Pack = {
+      tables: [
+        {
+          id: "heritages",
+          type: "d4",
+          entries: [
+            { heritage: "Elf", title: null },
+            { heritage: "Dwarf", title: "Stoneborn" },
+            { heritage: "Halfling", title: null },
+            { heritage: "Human", title: "Wanderer" }
+          ]
+        },
+        {
+          id: "adjectives",
+          type: "d4",
+          entries: ["Bold", "Quiet", "Clever", "Weary"]
+        },
+        {
+          id: "roles",
+          type: "d4",
+          entries: ["Scout", "Smith", "Archivist", "Courier"]
+        }
+      ],
+      generators: [
+        {
+          id: "npc-out-of-order",
+          nodes: [
+            { id: "role", table: "roles", input: { adj: "{adj}", heritage: "{npc.heritage}" } },
+            {
+              id: "adj",
+              table: "adjectives",
+              input: { heritage: "{npc.heritage}", tier: "{input.tier ?? \"common\"}" }
+            },
+            { id: "npc", table: "heritages" }
+          ],
+          output: {
+            heritage: "{npc.heritage}",
+            summary: "{adj} {role}",
+            tier: "{input.tier ?? \"common\"}",
+            title: "{npc.title ?? input.defaultTitle ?? \"Unknown\"}"
+          }
+        },
+        {
+          id: "npc-in-order",
+          nodes: [
+            { id: "npc", table: "heritages" },
+            {
+              id: "adj",
+              table: "adjectives",
+              input: { heritage: "{npc.heritage}", tier: "{input.tier ?? \"common\"}" }
+            },
+            { id: "role", table: "roles", input: { adj: "{adj}", heritage: "{npc.heritage}" } }
+          ],
+          output: {
+            heritage: "{npc.heritage}",
+            summary: "{adj} {role}",
+            tier: "{input.tier ?? \"common\"}",
+            title: "{npc.title ?? input.defaultTitle ?? \"Unknown\"}"
+          }
+        }
+      ]
+    };
+
+    expect(validatePack(pack)).toEqual({ valid: true });
+
+    const outOfOrder = runGenerator(
+      pack,
+      "npc-out-of-order",
+      { defaultTitle: "Drifter" },
+      { seed: "dag-12" }
+    );
+    const inOrder = runGenerator(
+      pack,
+      "npc-in-order",
+      { defaultTitle: "Drifter" },
+      { seed: "dag-12" }
+    );
+
+    // Same seed + topological dependency order produces identical output regardless of array order.
+    expect(outOfOrder).toEqual(inOrder);
+
+    const out = outOfOrder.output as {
+      heritage: string;
+      summary: string;
+      tier: string;
+      title: string;
+    };
+    expect(["Elf", "Dwarf", "Halfling", "Human"]).toContain(out.heritage);
+    expect(out.summary).toMatch(/^(Bold|Quiet|Clever|Weary) (Scout|Smith|Archivist|Courier)$/);
+    expect(out.tier).toBe("common");
+    expect(["Stoneborn", "Wanderer", "Drifter"]).toContain(out.title);
+
+    // When input.tier is provided, it overrides the ?? fallback default.
+    const withTier = runGenerator(
+      pack,
+      "npc-out-of-order",
+      { tier: "legendary" },
+      { seed: "dag-12" }
+    );
+    expect((withTier.output as { tier: string }).tier).toBe("legendary");
+  });
+});
