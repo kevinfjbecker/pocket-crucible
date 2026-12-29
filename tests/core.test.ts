@@ -249,6 +249,9 @@ describe("d66 tables", () => {
 });
 
 describe("Mash-up Tables", () => {
+  const adjectives = ["Golden", "Rusty", "Singing", "Silent"];
+  const nouns = ["Anvil", "Griffin", "Lantern", "Crown"];
+
   it("rolls named sub-lists independently into a structured JSON object deterministically", () => {
     const pack: Pack = {
       tables: [
@@ -256,8 +259,8 @@ describe("Mash-up Tables", () => {
           id: "tavern",
           type: "mashup",
           lists: [
-            { name: "adjective", type: "d4", entries: ["Golden", "Rusty", "Singing", "Silent"] },
-            { name: "noun", type: "d4", entries: ["Anvil", "Griffin", "Lantern", "Crown"] }
+            { name: "adjective", type: "d4", entries: adjectives },
+            { name: "noun", type: "d4", entries: nouns }
           ]
         }
       ],
@@ -278,13 +281,11 @@ describe("Mash-up Tables", () => {
 
     const out = first.output as { adjective: unknown; noun: unknown };
     expect(Object.keys(out).sort()).toEqual(["adjective", "noun"]);
-    expect(["Golden", "Rusty", "Singing", "Silent"]).toContain(out.adjective);
-    expect(["Anvil", "Griffin", "Lantern", "Crown"]).toContain(out.noun);
+    expect(adjectives).toContain(out.adjective);
+    expect(nouns).toContain(out.noun);
 
     // Sub-lists roll independently: we should see pairs where adjective index !== noun index.
     let sawDifferentIndices = false;
-    const adjectives = ["Golden", "Rusty", "Singing", "Silent"];
-    const nouns = ["Anvil", "Griffin", "Lantern", "Crown"];
     for (let i = 0; i < 30; i++) {
       const r = runGenerator(pack, "place", {}, { seed: `inn-${i}` }).output as {
         adjective: string;
@@ -299,9 +300,6 @@ describe("Mash-up Tables", () => {
   });
 
   it("rolls unnamed sub-lists into a joined string with default space or configured separator", () => {
-    const adjectives = ["Golden", "Rusty", "Singing", "Silent"];
-    const nouns = ["Anvil", "Griffin", "Lantern", "Crown"];
-
     const defaultSepPack: Pack = {
       tables: [
         {

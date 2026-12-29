@@ -251,31 +251,35 @@ export function validatePack(pack: Pack): ValidationResult {
   return errors.length === 0 ? { valid: true } : { valid: false, errors };
 }
 
+function rollEntry(
+  type: RollType,
+  entries: JsonValue[],
+  nextRandom: () => number
+): JsonValue {
+  const parsed = parseRollType(type)!;
+  const index = rollIndex(parsed, nextRandom);
+  return cloneJsonValue(entries[index]!);
+}
+
 function rollTable(table: Table, nextRandom: () => number): JsonValue {
   if (table.type === "mashup") {
     const isNamed = table.lists.every((list) => list.name !== undefined);
     if (isNamed) {
       const result: { [key: string]: JsonValue } = {};
       for (const list of table.lists) {
-        const parsed = parseRollType(list.type)!;
-        const index = rollIndex(parsed, nextRandom);
-        result[list.name!] = cloneJsonValue(list.entries[index]!);
+        result[list.name!] = rollEntry(list.type, list.entries, nextRandom);
       }
       return result;
     }
 
     const parts: string[] = [];
     for (const list of table.lists) {
-      const parsed = parseRollType(list.type)!;
-      const index = rollIndex(parsed, nextRandom);
-      parts.push(String(list.entries[index]!));
+      parts.push(String(rollEntry(list.type, list.entries, nextRandom)));
     }
     return parts.join(table.separator ?? " ");
   }
 
-  const parsed = parseRollType(table.type)!;
-  const index = rollIndex(parsed, nextRandom);
-  return cloneJsonValue(table.entries[index]!);
+  return rollEntry(table.type, table.entries, nextRandom);
 }
 
 export function runGenerator(
