@@ -6,13 +6,28 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
+export type RollType = `d${number}` | `${number}d${number}` | "d66";
+
 export interface DnTable {
   id: string;
-  type: `d${number}`;
+  type: RollType;
   entries: JsonValue[];
 }
 
-export type Table = DnTable;
+export interface MashupSubList {
+  name?: string;
+  type: RollType;
+  entries: JsonValue[];
+}
+
+export interface MashupTable {
+  id: string;
+  type: "mashup";
+  lists: MashupSubList[];
+  separator?: string;
+}
+
+export type Table = DnTable | MashupTable;
 
 export interface GeneratorNode {
   id: string;
@@ -115,10 +130,73 @@ function resolveOutputTemplate(
   return template;
 }
 
-function parseDnSides(type: string): number | null {
-  const match = /^d([1-9]\d*)$/.exec(type);
-  if (!match) return null;
-  return Number(match[1]);
+type ParsedRollType =
+  | { kind: "d66"; expectedLength: 36 }
+  | { kind: "dN"; sides: number; expectedLength: number }
+  | { kind: "MdN"; count: number; sides: number; expectedLength: number };
+
+function parseRollType(type: string): ParsedRollType | null {
+  if (type === "d66") {
+    return { kind: "d66", expectedLength: 36 };
+  }
+
+  const dnMatch = /^d([1-9]\d*)$/.exec(type);
+  if (dnMatch) {
+    const sides = Number(dnMatch[1]);
+    return { kind: "dN", sides, expectedLength: sides };
+  }
+
+  const mdnMatch = /^([1-9]\d*)d([1-9]\d*)$/.exec(type);
+  if (mdnMatch) {
+    const count = Number(mdnMatch[1]);
+    const sides = Number(mdnMatch[2]);
+    return { kind: "MdN", count, sides, expectedLength: count * sides - count + 1 };
+  }
+
+  return null;
+}
+
+function rollIndex(parsed: ParsedRollType, nextRandom: () => number): number {
+  if (parsed.kind === "d66") {
+    const tens = Math.floor(nextRandom() * 6) + 1;
+    const ones = Math.floor(nextRandom() * 6) + 1;
+    return (tens - 1) * 6 + (ones - 1);
+  }
+
+  if (parsed.kind === "dN") {
+    const roll = Math.floor(nextRandom() * parsed.sides) + 1;
+    return roll - 1;
+  }
+
+  let sum = 0;
+  for (let i = 0; i < parsed.count; i++) {
+    sum += Math.floor(nextRandom() * parsed.sides) + 1;
+  }
+  return sum - parsed.count;
+}
+
+function validateRollEntries(
+  tableId: string,
+  type: string,
+  entries: JsonValue[],
+  basePath: string,
+  errors: ValidationError[]
+): void {
+  const parsed = parseRollType(type);
+  if (parsed === null) {
+    errors.push({
+      path: `${basePath}.type`,
+      message: `Invalid roll type "${type}"`
+    });
+    return;
+  }
+
+  if (entries.length !== parsed.expectedLength) {
+    errors.push({
+      path: `${basePath}.entries`,
+      message: `Table "${tableId}" (${type}) expected ${parsed.expectedLength} entries, got ${entries.length}`
+    });
+  }
 }
 
 export function validatePack(pack: Pack): ValidationResult {
@@ -126,24 +204,78 @@ export function validatePack(pack: Pack): ValidationResult {
 
   for (let i = 0; i < pack.tables.length; i++) {
     const table = pack.tables[i]!;
-    const sides = parseDnSides(table.type);
-    if (sides === null) {
-      errors.push({
-        path: `tables[${i}].type`,
-        message: `Invalid dN roll type "${table.type}"`
-      });
+    if (table.type === "mashup") {
+      if (table.lists.length === 0) {
+        errors.push({
+          path: `tables[${i}].lists`,
+          message: `Mash-up table "${table.id}" must contain at least one sub-list`
+        });
+        continue;
+      }
+
+      const namedCount = table.lists.filter((list) => list.name !== undefined).length;
+      if (namedCount > 0 && namedCount < table.lists.length) {
+        errors.push({
+          path: `tables[${i}].lists`,
+          message: `Mash-up table "${table.id}" cannot mix named and unnamed sub-lists`
+        });
+      }
+
+      const seenNames = new Set<string>();
+      for (let j = 0; j < table.lists.length; j++) {
+        const list = table.lists[j]!;
+        if (list.name !== undefined) {
+          if (seenNames.has(list.name)) {
+            errors.push({
+              path: `tables[${i}].lists[${j}].name`,
+              message: `Duplicate sub-list name "${list.name}" in mash-up table "${table.id}"`
+            });
+          } else {
+            seenNames.add(list.name);
+          }
+        }
+        validateRollEntries(
+          `${table.id}.lists[${j}]`,
+          list.type,
+          list.entries,
+          `tables[${i}].lists[${j}]`,
+          errors
+        );
+      }
       continue;
     }
 
-    if (table.entries.length !== sides) {
-      errors.push({
-        path: `tables[${i}].entries`,
-        message: `Table "${table.id}" (${table.type}) expected ${sides} entries, got ${table.entries.length}`
-      });
-    }
+    validateRollEntries(table.id, table.type, table.entries, `tables[${i}]`, errors);
   }
 
   return errors.length === 0 ? { valid: true } : { valid: false, errors };
+}
+
+function rollTable(table: Table, nextRandom: () => number): JsonValue {
+  if (table.type === "mashup") {
+    const isNamed = table.lists.every((list) => list.name !== undefined);
+    if (isNamed) {
+      const result: { [key: string]: JsonValue } = {};
+      for (const list of table.lists) {
+        const parsed = parseRollType(list.type)!;
+        const index = rollIndex(parsed, nextRandom);
+        result[list.name!] = cloneJsonValue(list.entries[index]!);
+      }
+      return result;
+    }
+
+    const parts: string[] = [];
+    for (const list of table.lists) {
+      const parsed = parseRollType(list.type)!;
+      const index = rollIndex(parsed, nextRandom);
+      parts.push(String(list.entries[index]!));
+    }
+    return parts.join(table.separator ?? " ");
+  }
+
+  const parsed = parseRollType(table.type)!;
+  const index = rollIndex(parsed, nextRandom);
+  return cloneJsonValue(table.entries[index]!);
 }
 
 export function runGenerator(
@@ -172,9 +304,7 @@ export function runGenerator(
     if (!table) {
       throw new Error(`Table "${node.table}" referenced by node "${node.id}" not found`);
     }
-    const sides = parseDnSides(table.type)!;
-    const roll = Math.floor(nextRandom() * sides) + 1;
-    nodeResults[node.id] = cloneJsonValue(table.entries[roll - 1]!);
+    nodeResults[node.id] = rollTable(table, nextRandom);
   }
 
   return {
