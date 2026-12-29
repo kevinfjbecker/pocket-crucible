@@ -71,6 +71,20 @@ function generateSeed(): string {
   return `${Date.now().toString(36)}-${Math.floor(Math.random() * 0xffffffff).toString(36)}`;
 }
 
+function cloneJsonValue(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) {
+    return value.map(cloneJsonValue);
+  }
+  if (value !== null && typeof value === "object") {
+    const copy: { [key: string]: JsonValue } = {};
+    for (const [key, item] of Object.entries(value)) {
+      copy[key] = cloneJsonValue(item);
+    }
+    return copy;
+  }
+  return value;
+}
+
 function resolveOutputTemplate(
   template: JsonValue,
   nodeResults: Record<string, JsonValue>
@@ -160,7 +174,7 @@ export function runGenerator(
     }
     const sides = parseDnSides(table.type)!;
     const roll = Math.floor(nextRandom() * sides) + 1;
-    nodeResults[node.id] = table.entries[roll - 1]!;
+    nodeResults[node.id] = cloneJsonValue(table.entries[roll - 1]!);
   }
 
   return {

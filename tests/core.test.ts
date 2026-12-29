@@ -111,7 +111,10 @@ describe("runGenerator", () => {
       seen.add(JSON.stringify((result.output as { loot: unknown }).loot));
     }
 
-    expect(seen.size).toBe(lootPack.tables[0]?.entries.length);
+    const expected = new Set(
+      lootPack.tables[0]?.entries.map((entry) => JSON.stringify(entry))
+    );
+    expect(seen).toEqual(expected);
   });
 
   it("throws when runGenerator is given an invalid pack", () => {
