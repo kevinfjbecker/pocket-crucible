@@ -1,4 +1,5 @@
 import { runGenerator, validatePack, type Pack } from "./src/index.ts";
+import fs from 'node:fs';
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -56,68 +57,70 @@ import { runGenerator, validatePack, type Pack } from "./src/index.ts";
 
 ///////////////////////////////////////////////////////////////////////////////
 
-const pack: Pack = {
-    tables: [
-        {
-            id: "heritages",
-            type: "d4",
-            entries: [
-                { heritage: "Elf", title: null },
-                { heritage: "Dwarf", title: "Stoneborn" },
-                { heritage: "Halfling", title: null },
-                { heritage: "Human", title: "Wanderer" }
-            ]
-        },
-        {
-            id: "adjectives",
-            type: "d4",
-            entries: ["Bold", "Quiet", "Clever", "Weary"]
-        },
-        {
-            id: "roles",
-            type: "d4",
-            entries: ["Scout", "Smith", "Archivist", "Courier"]
-        }
-    ],
-    generators: [
-        {
-            id: "npc-out-of-order",
-            nodes: [
-                { id: "role", table: "roles", input: { adj: "{adj}", heritage: "{npc.heritage}" } },
-                {
-                    id: "adj",
-                    table: "adjectives",
-                    input: { heritage: "{npc.heritage}", tier: "{input.tier ?? \"common\"}" }
-                },
-                { id: "npc", table: "heritages" }
-            ],
-            output: {
-                heritage: "{npc.heritage}",
-                summary: "{adj} {role}",
-                tier: "{input.tier ?? \"common\"}",
-                title: "{npc.title ?? input.defaultTitle ?? \"Unknown\"}"
-            }
-        },
-        {
-            id: "npc-in-order",
-            nodes: [
-                { id: "npc", table: "heritages" },
-                {
-                    id: "adj",
-                    table: "adjectives",
-                    input: { heritage: "{npc.heritage}", tier: "{input.tier ?? \"common\"}" }
-                },
-                { id: "role", table: "roles", input: { adj: "{adj}", heritage: "{npc.heritage}" } }
-            ],
-            output: {
-                heritage: "{npc.heritage}",
-                summary: "{adj} {role}",
-                tier: "{input.tier ?? \"common\"}",
-                title: "{npc.title ?? input.defaultTitle ?? \"Unknown\"}"
-            }
-        }
-    ]
-};
+// const pack: Pack = {
+//     tables: [
+//         {
+//             id: "heritages",
+//             type: "d4",
+//             entries: [
+//                 { heritage: "Elf", title: null },
+//                 { heritage: "Dwarf", title: "Stoneborn" },
+//                 { heritage: "Halfling", title: null },
+//                 { heritage: "Human", title: "Wanderer" }
+//             ]
+//         },
+//         {
+//             id: "adjectives",
+//             type: "d4",
+//             entries: ["Bold", "Quiet", "Clever", "Weary"]
+//         },
+//         {
+//             id: "roles",
+//             type: "d4",
+//             entries: ["Scout", "Smith", "Archivist", "Courier"]
+//         }
+//     ],
+//     generators: [
+//         {
+//             id: "npc-out-of-order",
+//             nodes: [
+//                 { id: "role", table: "roles", input: { adj: "{adj}", heritage: "{npc.heritage}" } },
+//                 {
+//                     id: "adj",
+//                     table: "adjectives",
+//                     input: { heritage: "{npc.heritage}", tier: "{input.tier ?? \"common\"}" }
+//                 },
+//                 { id: "npc", table: "heritages" }
+//             ],
+//             output: {
+//                 heritage: "{npc.heritage}",
+//                 summary: "{adj} {role}",
+//                 tier: "{input.tier ?? \"common\"}",
+//                 title: "{npc.title ?? input.defaultTitle ?? \"Unknown\"}"
+//             }
+//         },
+//         {
+//             id: "npc-in-order",
+//             nodes: [
+//                 { id: "npc", table: "heritages" },
+//                 {
+//                     id: "adj",
+//                     table: "adjectives",
+//                     input: { heritage: "{npc.heritage}", tier: "{input.tier ?? \"common\"}" }
+//                 },
+//                 { id: "role", table: "roles", input: { adj: "{adj}", heritage: "{npc.heritage}" } }
+//             ],
+//             output: {
+//                 heritage: "{npc.heritage}",
+//                 summary: "{adj} {role}",
+//                 tier: "{input.tier ?? \"common\"}",
+//                 title: "{npc.title ?? input.defaultTitle ?? \"Unknown\"}"
+//             }
+//         }
+//     ]
+// };
+
+const pack: Pack = JSON.parse(fs.readFileSync('./scrap.json'))
 
 const outOfOrder = runGenerator(
     pack,
